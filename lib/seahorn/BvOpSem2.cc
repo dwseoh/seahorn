@@ -2568,10 +2568,23 @@ public:
 
     if (val.getType()->isDoubleTy() || val.getType()->isFloatTy()) {
       if (ctx.getMemReadRegister() && ctx.getMemWriteRegister()) {
-        LOG("opsem", WARN << "treating double/float store as noop: *" << addr
-                          << " := " << val << "\n";);
-
-        return noop();
+        // -- floating point values are not tracked, but the store still
+        // -- overwrites the bytes at addr. Store a fresh integer of the same
+        // -- size so that those bytes become unknown instead of keeping their
+        // -- old contents.
+        LOG("opsem", WARN << "havocing the bytes of double/float store: *"
+                          << addr << " := " << val << "\n";);
+        unsigned bits = m_sem.getTD().getTypeStoreSizeInBits(val.getType());
+        Type *intTy = Type::getIntNTy(val.getContext(), bits);
+        Expr name = op::variant::tag(
+            mkTerm<const Value *>(&ctx.getCurrentInst(), ctx.efac()),
+            "float.store");
+        Expr v = ctx.havoc(bind::mkConst(name, ctx.alu().intTy(bits)));
+        Expr p = ctx.isMemScalar() ? Expr(nullptr) : lookup(addr);
+        Expr res = ctx.storeValueToMem(v, p, *intTy, alignment);
+        ctx.setMemReadRegister(Expr());
+        ctx.setMemWriteRegister(Expr());
+        return res;
       }
       // if anything above fails, continue as usual. Exceptional cases are
       // treated as memhavoc below.

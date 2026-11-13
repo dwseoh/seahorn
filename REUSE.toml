@@ -378,6 +378,7 @@ path = [
   "test/opsem/test_usub_with_underflow_carry_unsat.ll",
   "test/opsem/widemem/buffer_outofbounds_sat.ll",
   "test/opsem/widemem/buffer_outofbounds_unsat.ll",
+  "test/opsem2/float_store_sat.c",
   "test/opsem2/lit.cfg",
   "test/opsem2/nd_sat.01.c",
   "test/opsem2/nd_unsat.01.c",
