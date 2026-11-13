@@ -444,6 +444,8 @@ path = [
   "test/simple/03_array_unsat.c",
   "test/simple/04_recursive_unsat.c",
   "test/simple/05_recursive_sat.c",
+  "test/simple/bv_chc_sat.c",
+  "test/simple/bv_chc_unsat.c",
   "test/simple/hhk2008.c",
   "test/simple/ldv_bounce_sat.c",
   "test/simple/sassert.c",

@@ -219,7 +219,7 @@ bool HornifyModule::processModule(Module &M) {
       m_sem.reset(
           new UfoOpSem(m_efac, m_canFail, M.getDataLayout(), TL, abs_fns));
   } else if (BitPrecise) {
-    m_sem.reset(new BvOpSem(m_efac, *this, M.getDataLayout(), TL));
+    m_sem.reset(new BvOpSem(m_efac, M.getDataLayout(), m_canFail, TL));
   } else {
     m_sem.reset(
         new UfoOpSem(m_efac, m_canFail, M.getDataLayout(), TL, abs_fns));
