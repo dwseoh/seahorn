@@ -10,6 +10,8 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/Support/Format.h"
 
+#include <optional>
+
 #include "seahorn/Expr/ExprLlvm.hh"
 #include "seahorn/Support/SeaDebug.h"
 #include "seahorn/Support/SeaLog.hh"
@@ -309,32 +311,50 @@ public:
       unsigned memSz = typeSz * nElts;
       preAlloc(inst, memSz, true);
     } else {
-      // -- allocate max allowed for dynamically sized allocations
-      auto operand_inst = dyn_cast<llvm::Instruction>(inst.getOperand(0));
-      auto rangeValLVI = m_sem.getLVIInstRng(*operand_inst);
-      uint64_t ub_lvi = rangeValLVI.getUpper().getLimitedValue();
-      if (rangeValLVI.isFullSet() || rangeValLVI.isEmptySet()) {
-        // not useful range inferred by LVI
-        ub_lvi = m_maxSymbAllocSz; // take max allocation size as default
-      }
-      uint64_t ub_inferred = ub_lvi;
+      // -- the number of elements is symbolic. Reserve a region for the
+      // -- largest number of bytes that LVI/Crab allow, if that bound is
+      // -- known and the region fits in the stack segment. Otherwise reserve
+      // -- --horn-opsem-max-symb-alloc bytes. salloc(Expr) assumes (as a rely)
+      // -- that the allocation fits in the region, so the region size must
+      // -- be a sound upper bound or the fallback.
+      auto *operand_inst = dyn_cast<llvm::Instruction>(inst.getOperand(0));
+      std::optional<uint64_t> maxElts;
+      if (operand_inst)
+        maxElts = rangeMax(m_sem.getLVIInstRng(*operand_inst));
 #ifdef HAVE_CLAM
-      // -- use inferred upper bound if crab analysis is performed
-      auto rangeValCrab = m_sem.getCrabInstRng(*operand_inst);
-      uint64_t ub_crab = rangeValCrab.getUpper().getLimitedValue();
-      if (rangeValCrab.isFullSet() || rangeValCrab.isEmptySet()) {
-        // not useful range inferred by crab
-        ub_crab = m_maxSymbAllocSz; // take max allocation size as default
+      // -- use inferred upper bound if crab analysis is performed, and
+      // -- choose the most precise one
+      if (operand_inst) {
+        auto maxEltsCrab = rangeMax(m_sem.getCrabInstRng(*operand_inst));
+        if (maxEltsCrab && (!maxElts || *maxEltsCrab < *maxElts))
+          maxElts = maxEltsCrab;
       }
-      // Choose the precise result
-      ub_inferred = ub_crab <= ub_lvi ? ub_crab : ub_lvi;
 #endif // HAVE_CLAM
-      // if size is unknown, use the maximum allowed size for allocation
-      // otherwise, choose the most precise value inferred by crab / LVI
-      LOG("opsem-rng", MSG << "Allocation size for " << *operand_inst
-                           << " is: " << ub_inferred;);
-      preAlloc(inst, (unsigned)ub_inferred, true);
+      uint64_t bytes = m_maxSymbAllocSz;
+      if (maxElts) {
+        uint64_t start = m_allocas.empty() ? 0 : m_allocas.back().m_end;
+        uint64_t stackSz = MAX_STACK_ADDR - MIN_STACK_ADDR;
+        uint64_t room = start < stackSz ? stackSz - start : 0;
+        if (typeSz == 0)
+          bytes = 0;
+        else if (*maxElts <= room / typeSz)
+          bytes = *maxElts * typeSz;
+      }
+      LOG("opsem-rng",
+          MSG << "Allocation size for " << inst << " is: " << bytes;);
+      preAlloc(inst, (unsigned)bytes, true);
     }
+  }
+
+  /// \brief The largest unsigned value in \p rng, or none if \p rng is not
+  /// a useful bound
+  static std::optional<uint64_t> rangeMax(const llvm::ConstantRange &rng) {
+    if (rng.isFullSet() || rng.isEmptySet())
+      return std::nullopt;
+    llvm::APInt max = rng.getUnsignedMax();
+    if (max.getActiveBits() > 64)
+      return std::nullopt;
+    return max.getZExtValue();
   }
 
   void preAlloc(const AllocaInst &inst, unsigned bytes,
@@ -365,8 +385,11 @@ public:
       for (auto &ai : m_allocas) {
         if (ai.m_inst == alloca) {
           auto width = m_mem.ptrSizeInBits();
-          Expr inRange = m_ctx.alu().doUle(
-              bytes, m_ctx.alu().ui(m_maxSymbAllocSz, width), width);
+          // -- the region was pre-allocated with ai.m_sz bytes (the LVI/Crab
+          // -- bound when one is known, --horn-opsem-max-symb-alloc
+          // -- otherwise), so that is the size the model can represent
+          Expr inRange =
+              m_ctx.alu().doUle(bytes, m_ctx.alu().ui(ai.m_sz, width), width);
           if (dagSize(inRange) < DAG_PRINT_LIMIT) {
             LOG("opsem",
                 errs() << "Adding range condition: " << *inRange << "\n";);

@@ -396,6 +396,8 @@ path = [
   "test/opsem2/ownsem/unique_unsat.02.c",
   "test/opsem2/ownsem/unique_unsat.03.c",
   "test/opsem2/run_tests.sh",
+  "test/opsem2/sym_alloc_cap_sat.c",
+  "test/opsem2/sym_alloc_lvi_wrap_sat.c",
   "test/opsem2/trackingmem/auto_isalloc_sat.c",
   "test/opsem2/trackingmem/auto_isalloc_unsat.c",
   "test/opsem2/trackingmem/freed_sat.c",
