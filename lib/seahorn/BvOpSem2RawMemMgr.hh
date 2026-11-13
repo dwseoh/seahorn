@@ -368,8 +368,11 @@ public:
   Bv2OpSemContext &ctx() const { return m_ctx; }
 
   /// \brief Add an alignment constrainst on given expr 'e'.
+  ///
+  /// If \p scoped is true, the constraint is added as a rely under the
+  /// current path condition instead of as an unconditional definition.
   void makeMemAligned(std::pair<Expr, unsigned /* bitwidth */> e,
-                      unsigned minBitWidth = 0);
+                      unsigned minBitWidth = 0, bool scoped = false);
 };
 
 inline std::ostream &operator<<(std::ostream &OS,

@@ -677,7 +677,9 @@ RawMemManagerCore::MemValTy RawMemManagerCore::MemSet(PtrTy ptr, Expr _val,
   if (!isAllowPartialWordMemset()) {
     auto lenValue = memset->getArgOperand(2);
     auto lenBitWidth = lenValue->getType()->getIntegerBitWidth();
-    makeMemAligned({simplifiedLength, lenBitWidth});
+    // -- the memset is only modelled exactly for whole words. This holds
+    // -- only on the paths that execute it, so scope the assumption.
+    makeMemAligned({simplifiedLength, lenBitWidth}, 0, /*scoped=*/true);
   }
   return m_memRepr->MemSet(ptr, _val, simplifiedLength, mem, wordSizeInBytes(),
                            ptrSort(), align);
@@ -724,7 +726,9 @@ RawMemManagerCore::MemValTy RawMemManagerCore::MemCpy(PtrTy dPtr, PtrTy sPtr,
   auto lenValue = memcpy->getArgOperand(2);
   auto lenBitWidth = lenValue->getType()->getIntegerBitWidth();
 
-  makeMemAligned({simplifiedLength, lenBitWidth});
+  // -- the memcpy is only modelled exactly for whole words. This holds only
+  // -- on the paths that execute it, so scope the assumption.
+  makeMemAligned({simplifiedLength, lenBitWidth}, 0, /*scoped=*/true);
   return m_memRepr->MemCpy(dPtr, sPtr, simplifiedLength, memTrsfrRead, memRead,
                            wordSizeInBytes(), ptrSort(), align);
 }
@@ -876,7 +880,8 @@ bool RawMemManagerCore::isMemVal(Expr e) {
 }
 
 void RawMemManagerCore::makeMemAligned(
-    std::pair<Expr, unsigned /* bitwidth */> e, unsigned minBitWidth) {
+    std::pair<Expr, unsigned /* bitwidth */> e, unsigned minBitWidth,
+    bool scoped) {
   // This function adds an assumption that (e % (offsetBits/8)) == 0
   unsigned offsetBits = getByteAlignmentBits();
   if (offsetBits < minBitWidth) {
@@ -885,8 +890,12 @@ void RawMemManagerCore::makeMemAligned(
   if (offsetBits == 0 || ignoreAlignment()) {
     return; // no constraint to add
   }
-  m_ctx.addDef(bv::bvnum(0U, offsetBits, m_efac),
-               m_ctx.alu().Extract(e, 0 /* low */, offsetBits - 1 /* high */));
+  Expr zero = bv::bvnum(0U, offsetBits, m_efac);
+  Expr low = m_ctx.alu().Extract(e, 0 /* low */, offsetBits - 1 /* high */);
+  if (scoped)
+    m_ctx.addScopedRely(mk<EQ>(zero, low));
+  else
+    m_ctx.addDef(zero, low);
 
   // print to log
   llvm::SmallString<1024> msg;
