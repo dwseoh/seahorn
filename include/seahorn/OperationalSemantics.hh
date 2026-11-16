@@ -60,6 +60,13 @@ private:
   /// concrete operational semantics.
   ExprVector m_guarantee;
 
+  /// \brief Number of operations modelled by an under-approximation
+  ///
+  /// Such an operation drops some concrete behaviours (e.g. a memcpy that the
+  /// memory model cannot express is treated as a no-op), so an unsat answer
+  /// is not a proof.
+  unsigned m_underApprox = 0;
+
   /// \brief Path condition for the current basic block
   ///
   /// A path condition for a basic block \p bb is a formula \p pc(bb) such that
@@ -91,8 +98,8 @@ public:
   /// \brief Copy constructor with optionally new \p values and \p side
   OpSemContext(SymStore &values, ExprVector &side, const OpSemContext &o)
       : m_values(o.m_values), m_side(o.m_side), m_rely(o.m_rely),
-        m_guarantee(o.m_guarantee), m_pathCond(o.m_pathCond),
-        m_trueE(o.m_trueE), m_falseE(o.m_falseE) {}
+        m_guarantee(o.m_guarantee), m_underApprox(o.m_underApprox),
+        m_pathCond(o.m_pathCond), m_trueE(o.m_trueE), m_falseE(o.m_falseE) {}
   OpSemContext(const OpSemContext &) = delete;
   virtual ~OpSemContext() = default;
 
@@ -149,6 +156,10 @@ public:
   void addScopedRely(Expr v) { addRely(boolop::limp(m_pathCond, v)); }
   /// \brief Rely constraints added so far (each is also in the side condition)
   const ExprVector &getRely() const { return m_rely; }
+  /// \brief Records that an operation was modelled by an under-approximation
+  void addUnderApprox() { ++m_underApprox; }
+  /// \brief Number of operations modelled by an under-approximation
+  unsigned getUnderApprox() const { return m_underApprox; }
   /// \brief Adds a guarantee
   void addGuarantee(Expr v) { m_guarantee.push_back(v); }
   /// \brief Adds a guarantee under current path condition

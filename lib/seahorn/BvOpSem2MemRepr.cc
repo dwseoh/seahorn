@@ -503,6 +503,16 @@ OpSemMemRepr::MemValTy OpSemMemLambdaRepr::MemSet(PtrTy ptr, Expr _val,
     return MemValTy(res);
   }
 
+  // -- the legacy memset only writes whole words in [ptr, ptr + len - word],
+  // -- so a tail shorter than a word is not written: an under-approximation
+  // -- (--horn-bv2-allow-partial-word-memset models it exactly).
+  // -- Only the main memory counts. A memory that ignores alignment is a
+  // -- shadow (e.g., the offset/size memories of the wide memory managers)
+  // -- whose keys are the start addresses of the values it tracks; every
+  // -- such value that lies inside [ptr, ptr + len) is written, so its
+  // -- dropped tail loses nothing. This also counts each memset once.
+  if (len % wordSzInBytes != 0 && !m_memManager.isIgnoreAlignment())
+    m_ctx.addUnderApprox();
   Expr bvVal = buildMemsetWordValue(m_ctx, m_efac, _val, wordSzInBytes);
   Expr res = createLegacyMemSetLambdaExpr(
       m_memManager, m_efac, ptr, bvVal,
@@ -600,6 +610,8 @@ OpSemMemRepr::MemValTy OpSemMemLambdaRepr::createMemCpyExpr(
   } else {
     DOG(ERR << "unsupported memcpy due to size and/or alignment.";);
     DOG(WARN << "Interpreting memcpy as noop");
+    // -- the copy is dropped: an under-approximation
+    m_ctx.addUnderApprox();
     res = memRead;
   }
   return res;
@@ -694,6 +706,9 @@ OpSemMemLambdaRepr::MemCpy(PtrTy dPtr, PtrTy sPtr, unsigned len,
                                   "alignment is not ignored!"
                                << "\n");
     DOG(WARN << "Interpreting memcpy as noop");
+    // -- the copy is dropped: an under-approximation
+    if (len > 0)
+      m_ctx.addUnderApprox();
     res = memRead;
   }
   return res;

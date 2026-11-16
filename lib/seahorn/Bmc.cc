@@ -36,6 +36,11 @@ static llvm::cl::opt<bool> BmcCheckRely(
         "a rely assumption of the operational semantics, and if so "
         "report unknown"),
     cl::init(true));
+static llvm::cl::opt<bool> BmcUnderApproxUnknown(
+    "horn-bmc-underapprox-unknown",
+    llvm::cl::desc("Report unknown instead of unsat when the operational "
+                   "semantics under-approximated some operation"),
+    cl::init(true));
 static llvm::cl::opt<std::string, true>
     XBmcSmtLogic("horn-bmc-logic",
                  llvm::cl::desc("SMT-LIB logic to pass to smt solver"),
@@ -70,10 +75,24 @@ boost::tribool BmcEngine::solve() {
   encode();
   m_noRelySolver.reset();
 
-  if (BmcCheckRely && !m_semCtx->getRely().empty())
+  const bool underApprox =
+      BmcUnderApproxUnknown && m_semCtx->getUnderApprox() > 0;
+  if (BmcCheckRely && !underApprox && !m_semCtx->getRely().empty()) {
     m_result = solveRelyLast();
-  else
-    m_result = m_smt_solver.solve();
+    return m_result;
+  }
+
+  m_result = m_smt_solver.solve();
+  if (!m_result && underApprox) {
+    WARN << m_semCtx->getUnderApprox()
+         << " memcpy/memset operation(s) were modelled by an "
+            "under-approximation (the memory model cannot express them at "
+            "this word size or alignment, so part of the operation was "
+            "dropped). Reporting unknown instead of unsat. The count is not "
+            "path-sensitive: the operation may be on a path that cannot reach "
+            "the error.";
+    m_result = boost::indeterminate;
+  }
   return m_result;
 }
 
