@@ -12,6 +12,8 @@
 #include "seahorn/Expr/ExprLlvm.hh"
 #include "seahorn/Expr/HexDump.hh"
 #include "seahorn/Support/SeaDebug.h"
+#include "seahorn/Support/SeaLog.hh"
+#include "seahorn/Support/Stats.hh"
 
 namespace seahorn {
 std::string BmcSmtLogic;
@@ -27,6 +29,13 @@ static llvm::cl::opt<std::string, true>
     XBmcSmtTactic("horn-bmc-tactic", llvm::cl::desc("Z3 tactic to use for BMC"),
                   llvm::cl::location(seahorn::BmcSmtTactic),
                   cl::init("default"));
+static llvm::cl::opt<bool> BmcCheckRely(
+    "horn-bmc-check-rely",
+    llvm::cl::desc(
+        "When BMC answers unsat, check whether the answer depends on "
+        "a rely assumption of the operational semantics, and if so "
+        "report unknown"),
+    cl::init(true));
 static llvm::cl::opt<std::string, true>
     XBmcSmtLogic("horn-bmc-logic",
                  llvm::cl::desc("SMT-LIB logic to pass to smt solver"),
@@ -59,8 +68,116 @@ void BmcEngine::addCutPoint(const CutPoint &cp) {
 
 boost::tribool BmcEngine::solve() {
   encode();
-  m_result = m_smt_solver.solve();
+  m_noRelySolver.reset();
+
+  if (BmcCheckRely && !m_semCtx->getRely().empty())
+    m_result = solveRelyLast();
+  else
+    m_result = m_smt_solver.solve();
   return m_result;
+}
+
+/// Decides the formula F = m_side when it contains rely assumptions R.
+///
+/// A rely is an assumption that the operational semantics adds so that its
+/// memory model stays exact (for example, that a symbolic allocation fits in
+/// its pre-allocated region). An execution that violates a rely is not
+/// infeasible, it is only outside of what the model can represent. If F is
+/// unsat but F without R is sat, every model of F without R violates some
+/// rely, so the unsat answer may be an artifact of the relies: report unknown
+/// instead.
+///
+/// F without R is solved first, in its own solver:
+///  - unsat: F is unsat too, and the answer does not depend on R. One solve.
+///  - sat, and the model satisfies every rely: it is a model of F. One solve.
+///  - otherwise: solve F. sat stays sat, unsat (and unknown) become unknown.
+/// This gives the same answers as solving F and then, only if it is unsat,
+/// solving F without R; but an unsat answer that does not depend on the
+/// relies (the common case) costs one solve instead of two.
+///
+/// This is not a completeness guarantee: once a rely is violated the model
+/// is no longer exact, so "F without R is unsat" does not prove the program
+/// safe beyond what the relies allow.
+boost::tribool BmcEngine::solveRelyLast() {
+  const ExprVector &rely = m_semCtx->getRely();
+  // -- a rely that is hash-consed to an ordinary side condition drops both.
+  // -- That only makes the check more conservative.
+  ExprSet relySet(rely.begin(), rely.end());
+
+  m_noRelySolver = std::make_unique<ZSolver<EZ3>>(zctx(), BmcSmtLogic.c_str());
+  for (Expr v : m_side)
+    if (!relySet.count(v))
+      m_noRelySolver->assertExpr(v);
+
+  Stats::resume("BMC.solveNoRely");
+  boost::tribool noRely = m_noRelySolver->solve();
+  Stats::stop("BMC.solveNoRely");
+
+  if (!noRely) {
+    m_noRelySolver.reset();
+    return false;
+  }
+
+  // -- describes the relies that the model of F without R violates
+  std::string violatedStr;
+  llvm::raw_string_ostream violated(violatedStr);
+  if (noRely) {
+    auto model = m_noRelySolver->getModel();
+    unsigned numViolated = 0;
+    for (Expr r : rely) {
+      if (isOpX<TRUE>(model.eval(r, true)))
+        continue;
+      if (numViolated++ >= 3)
+        continue;
+      Expr body = isOpX<IMPL>(r) ? r->right() : r;
+      violated << "\n  ";
+      if (dagSize(body) >= DAG_PRINT_LIMIT) {
+        violated << "(large expression)";
+        continue;
+      }
+      violated << *body;
+      for (auto it = body->args_begin(), end = body->args_end(); it != end;
+           ++it)
+        if (!isOpX<MPZ>(*it) && !bv::is_bvnum(*it))
+          violated << ", " << **it << " = " << *model.eval(*it, true);
+    }
+    // -- a model of F without R that satisfies R is a model of F
+    if (numViolated == 0)
+      return true;
+    if (numViolated > 3)
+      violated << "\n  ... (" << numViolated << " violated in total)";
+    LOG("bmc.rely", {
+      errs() << "Trace of a model of the formula without the relies:\n";
+      ZBmcTraceTy trace(*this, model);
+      trace.print(errs());
+    });
+  }
+
+  // -- free the first solver before the second solve
+  m_noRelySolver.reset();
+  Stats::resume("BMC.checkRely");
+  boost::tribool res = m_smt_solver.solve();
+  Stats::stop("BMC.checkRely");
+  if (res || boost::indeterminate(res))
+    return res;
+
+  if (noRely)
+    WARN << "the formula is unsat only because of rely assumption(s) of the "
+            "operational semantics ("
+         << rely.size()
+         << " in total), e.g., a "
+            "symbolic allocation larger than its region "
+            "(--horn-opsem-max-symb-alloc) or a symbolic memcpy/memset length "
+            "that is not a multiple of the word size. Reporting unknown. "
+            "Use --log=opsem to see the assumptions and --log=bmc.rely for a "
+            "trace. A model without them violates:"
+         << violated.str();
+  else
+    WARN << "could not decide whether the unsat answer depends on the "
+         << rely.size()
+         << " rely assumption(s) of the operational semantics (the check "
+            "without them returned unknown). Reporting unknown.";
+  return boost::indeterminate;
 }
 
 void BmcEngine::encode(bool assert_formula) {
@@ -105,6 +222,7 @@ void BmcEngine::reset() {
   m_cpg = nullptr;
   m_fn = nullptr;
   m_smt_solver.reset();
+  m_noRelySolver.reset();
 
   m_side.clear();
   m_states.clear();
@@ -135,7 +253,7 @@ raw_ostream &BmcEngine::toSmtLib(raw_ostream &out) {
 
 ZBmcTraceTy BmcEngine::getTrace() {
   assert((bool)m_result);
-  auto model = m_smt_solver.getModel();
+  auto model = modelSolver().getModel();
   return ZBmcTraceTy(*this, model);
 }
 

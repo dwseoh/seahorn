@@ -147,6 +147,8 @@ public:
   }
   /// \brief Adds a rely constraint under current path condition
   void addScopedRely(Expr v) { addRely(boolop::limp(m_pathCond, v)); }
+  /// \brief Rely constraints added so far (each is also in the side condition)
+  const ExprVector &getRely() const { return m_rely; }
   /// \brief Adds a guarantee
   void addGuarantee(Expr v) { m_guarantee.push_back(v); }
   /// \brief Adds a guarantee under current path condition

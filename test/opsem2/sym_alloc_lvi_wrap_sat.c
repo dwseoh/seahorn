@@ -1,3 +1,4 @@
+// RUN: %fpfsea -O3 --inline --enable-loop-idiom --enable-indvar --no-lower-gv-init-struct --externalize-addr-taken-functions --no-kill-vaarg --with-arith-overflow=true --horn-unify-assumes=true --horn-gsa --dsa=sea-cs-t --devirt-functions=sea-dsa --horn-vcgen-use-ite --horn-vcgen-only-dataflow=true --horn-bmc-coi=true --sea-opsem-allocator=static --horn-explicit-sp0=true --horn-bv2-lambdas --horn-bv2-simplify=true --horn-bv2-extra-widemem --ignore-define-verifier-fns=false -m64 --horn-bv2-lvi-rng --horn-bmc-check-rely=false "%s" 2>&1 | filecheck %s
 // RUN: %fpfsea -O3 --inline --enable-loop-idiom --enable-indvar --no-lower-gv-init-struct --externalize-addr-taken-functions --no-kill-vaarg --with-arith-overflow=true --horn-unify-assumes=true --horn-gsa --dsa=sea-cs-t --devirt-functions=sea-dsa --horn-vcgen-use-ite --horn-vcgen-only-dataflow=true --horn-bmc-coi=true --sea-opsem-allocator=static --horn-explicit-sp0=true --horn-bv2-lambdas --horn-bv2-simplify=true --horn-bv2-extra-widemem --ignore-define-verifier-fns=false -m64 --horn-bv2-lvi-rng "%s" 2>&1 | filecheck %s
 // CHECK: {{^sat$}}
 
@@ -7,8 +8,9 @@
 // empty region. Using that size in the rely would assume size <= 0, which
 // removes every execution that reaches the error (unsat). A bound that does
 // not fit in the stack segment now falls back to --horn-opsem-max-symb-alloc
-// for both the region and the rely. Other flags are those of
-// verify-rust/src/sea.yaml.
+// for both the region and the rely. The first RUN line checks this without
+// the BMC rely check, which would otherwise turn such an unsat into unknown.
+// Other flags are those of verify-rust/src/sea.yaml.
 
 #include "seahorn/seahorn.h"
 #include <stdint.h>

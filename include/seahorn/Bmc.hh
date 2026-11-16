@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <memory>
+
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/DebugInfo.h"
 #include "llvm/IR/DebugLoc.h"
@@ -47,6 +49,14 @@ using ZModelRef = ZModel<EZ3>;
 using ZBmcTraceTy = BmcTrace<BmcEngine, ZModelRef>;
 class BmcEngine {
 protected:
+  /// \brief Decides the formula when it has rely assumptions, reporting
+  /// unknown instead of unsat when the unsat answer may depend on them
+  boost::tribool solveRelyLast();
+  /// \brief The solver that produced the last sat answer
+  ZSolver<EZ3> &modelSolver() {
+    return m_noRelySolver ? *m_noRelySolver : m_smt_solver;
+  }
+
   /// symbolic operational semantics
   OperationalSemantics &m_sem;
   /// \brief Context for OperationalSemantics
@@ -70,6 +80,8 @@ protected:
   const llvm::Function *m_fn;
 
   ZSolver<EZ3> m_smt_solver;
+  /// solver for the formula without the rely assumptions (see solveRelyLast)
+  std::unique_ptr<ZSolver<EZ3>> m_noRelySolver;
 
   SymStore m_ctxState;
   /// path-condition for m_cps
@@ -93,11 +105,11 @@ public:
   /// get model if side condition evaluated to sat.
   virtual ZModel<EZ3> getModel() {
     assert((bool)result());
-    return m_smt_solver.getModel();
+    return modelSolver().getModel();
   }
 
   /// get z3 solver stats.
-  z3::stats getStats() { return m_smt_solver.stats(); }
+  z3::stats getStats() { return modelSolver().stats(); }
 
   /// Returns the BMC trace (if available)
   ZBmcTraceTy getTrace();
